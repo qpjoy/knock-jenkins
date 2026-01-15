@@ -1,0 +1,28 @@
+# Jenkins Configuration as Code (JCasC)
+# Minimal configuration for initial setup
+
+jenkins:
+  systemMessage: "Welcome to Jenkins CI/CD Platform"
+  numExecutors: 2
+  mode: NORMAL
+  quietPeriod: 5
+  
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "admin"
+          name: "Administrator"
+          password: "admin123"
+
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+
+  remotingSecurity:
+    enabled: true
+
+unclassified:
+  location:
+    adminAddress: "admin@example.com"
+    url: "http://localhost:8080/"

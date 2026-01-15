@@ -1,0 +1,142 @@
+# Jenkins LDAP/AD 集成配置
+# 适用于企业级身份认证
+#
+# 支持: OpenLDAP, Active Directory
+
+# ==================== Active Directory 配置 ====================
+activeDirectory:
+  # 域名
+  domain: "example.com"
+  
+  # 域控制器 (可选，留空则自动发现)
+  server: "ldap://dc01.example.com:389"
+  
+  # 绑定账户
+  bindDN: "CN=Jenkins Service,OU=Service Accounts,DC=example,DC=com"
+  bindPassword: "${AD_BIND_PASSWORD}"
+  
+  # TLS 配置
+  tlsConfiguration:
+    startTls: false
+    trustAllCertificates: false
+    trustStore: "/var/jenkins_home/cacerts"
+  
+  # 用户查询
+  userSearch:
+    baseDN: "OU=Users,DC=example,DC=com"
+    filter: "(&(objectClass=user)(sAMAccountName={0}))"
+    displayNameAttribute: "displayName"
+    mailAttribute: "mail"
+  
+  # 组查询
+  groupSearch:
+    baseDN: "OU=Groups,DC=example,DC=com"
+    filter: "(&(objectClass=group)(member={0}))"
+    groupNameAttribute: "cn"
+  
+  # 组映射到 Jenkins 角色
+  groupMapping:
+    "Domain Admins": "admin"
+    "Jenkins-Admins": "admin"
+    "Jenkins-Developers": "developer"
+    "Jenkins-QA": "tester"
+    "Jenkins-Ops": "ops"
+    "Jenkins-Viewers": "viewer"
+
+# ==================== OpenLDAP 配置 ====================
+openLDAP:
+  # 服务器地址
+  server: "ldap://ldap.example.com:389"
+  
+  # 根 DN
+  rootDN: "dc=example,dc=com"
+  
+  # 绑定账户
+  bindDN: "cn=jenkins,ou=services,dc=example,dc=com"
+  bindPassword: "${LDAP_BIND_PASSWORD}"
+  
+  # 用户配置
+  userSearch:
+    baseDN: "ou=people,dc=example,dc=com"
+    filter: "(uid={0})"
+    displayNameAttribute: "cn"
+    mailAttribute: "mail"
+  
+  # 组配置
+  groupSearch:
+    baseDN: "ou=groups,dc=example,dc=com"
+    filter: "(memberUid={0})"
+    groupNameAttribute: "cn"
+  
+  # 组映射
+  groupMapping:
+    "jenkins-admins": "admin"
+    "jenkins-developers": "developer"
+    "jenkins-testers": "tester"
+    "jenkins-ops": "ops"
+
+# ==================== JCasC LDAP 配置示例 ====================
+# 以下配置可直接用于 jenkins.yaml
+
+jcasc_ldap_example: |
+  jenkins:
+    securityRealm:
+      ldap:
+        configurations:
+          - server: "ldap://ldap.example.com:389"
+            rootDN: "dc=example,dc=com"
+            managerDN: "cn=jenkins,ou=services,dc=example,dc=com"
+            managerPasswordSecret: "${LDAP_BIND_PASSWORD}"
+            userSearchBase: "ou=people"
+            userSearch: "uid={0}"
+            groupSearchBase: "ou=groups"
+            groupSearchFilter: "(| (member={0}) (uniqueMember={0}) (memberUid={1}))"
+            groupMembershipStrategy:
+              fromGroupSearch:
+                filter: "member={0}"
+        cache:
+          size: 100
+          ttl: 10
+        userIdStrategy:
+          caseInsensitive: true
+        groupIdStrategy:
+          caseInsensitive: true
+
+jcasc_ad_example: |
+  jenkins:
+    securityRealm:
+      activeDirectory:
+        domains:
+          - name: "example.com"
+            servers: "dc01.example.com:389,dc02.example.com:389"
+            bindName: "CN=Jenkins Service,OU=Service Accounts,DC=example,DC=com"
+            bindPassword: "${AD_BIND_PASSWORD}"
+        cache:
+          size: 500
+          ttl: 15
+        tlsConfiguration: TRUST_ALL_CERTIFICATES
+        startTls: true
+        removeIrrelevantGroups: true
+
+# ==================== 配置说明 ====================
+#
+# 1. Active Directory 配置要点:
+#    - 使用 sAMAccountName 作为用户名
+#    - 组成员关系使用 member 属性
+#    - 建议使用专用服务账户绑定
+#
+# 2. OpenLDAP 配置要点:
+#    - 使用 uid 作为用户名
+#    - 组成员关系可能使用 memberUid 或 member
+#    - 注意检查 LDAP schema
+#
+# 3. 安全建议:
+#    - 使用 LDAPS (636) 或 StartTLS
+#    - 服务账户使用最小权限
+#    - 定期轮换绑定密码
+#
+# 4. 调试:
+#    - 启用 LDAP 日志: 系统管理 > 系统日志 > 添加新记录器
+#    - 记录器名称: hudson.security.LDAPSecurityRealm
+#    - 日志级别: FINE 或 FINEST
+

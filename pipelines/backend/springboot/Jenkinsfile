@@ -1,0 +1,430 @@
+/**
+ * Spring Boot 项目 CI/CD 流水线
+ * 
+ * 功能:
+ *   - 代码检出
+ *   - Maven/Gradle 构建
+ *   - 单元测试
+ *   - 集成测试
+ *   - 代码覆盖率 (JaCoCo)
+ *   - SonarQube 扫描
+ *   - 安全扫描 (OWASP)
+ *   - Docker 镜像构建
+ *   - 镜像推送
+ *   - Kubernetes 部署
+ *   - 通知
+ *
+ * 支持:
+ *   - Maven 项目
+ *   - Gradle 项目
+ *   - 多模块项目
+ */
+
+pipeline {
+    agent {
+        kubernetes {
+            yaml '''
+                apiVersion: v1
+                kind: Pod
+                spec:
+                  containers:
+                  - name: maven
+                    image: maven:3.9-eclipse-temurin-17
+                    command:
+                    - sleep
+                    args:
+                    - infinity
+                    volumeMounts:
+                    - name: maven-cache
+                      mountPath: /root/.m2
+                  - name: docker
+                    image: docker:24-dind
+                    securityContext:
+                      privileged: true
+                  volumes:
+                  - name: maven-cache
+                    persistentVolumeClaim:
+                      claimName: maven-cache-pvc
+            '''
+        }
+    }
+
+    options {
+        timeout(time: 45, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+    }
+
+    environment {
+        // 应用信息
+        APP_NAME = 'springboot-app'
+        APP_VERSION = readMavenPom().getVersion()
+        
+        // Maven 配置
+        MAVEN_OPTS = '-Xmx1024m -XX:+UseG1GC'
+        MAVEN_CLI_OPTS = '-B -ntp'
+        
+        // Docker 配置
+        DOCKER_REGISTRY = credentials('docker-registry-url')
+        DOCKER_CREDENTIALS = credentials('docker-hub')
+        IMAGE_NAME = "${DOCKER_REGISTRY}/${APP_NAME}"
+        IMAGE_TAG = "${APP_VERSION}-${BUILD_NUMBER}"
+        
+        // SonarQube
+        SONAR_HOST_URL = credentials('sonarqube-url')
+        SONAR_TOKEN = credentials('sonarqube-token')
+        
+        // Kubernetes
+        KUBE_CONFIG = credentials('kubeconfig')
+        K8S_NAMESPACE = 'default'
+    }
+
+    parameters {
+        choice(
+            name: 'DEPLOY_ENV',
+            choices: ['none', 'development', 'staging', 'production'],
+            description: '选择部署环境'
+        )
+        booleanParam(
+            name: 'SKIP_TESTS',
+            defaultValue: false,
+            description: '跳过测试阶段'
+        )
+        booleanParam(
+            name: 'SKIP_SONAR',
+            defaultValue: false,
+            description: '跳过 SonarQube 扫描'
+        )
+        booleanParam(
+            name: 'RUN_OWASP',
+            defaultValue: false,
+            description: '运行 OWASP 依赖检查'
+        )
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+                script {
+                    env.GIT_COMMIT = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                    env.GIT_BRANCH = sh(script: 'git rev-parse --abbrev-ref HEAD', returnStdout: true).trim()
+                    currentBuild.displayName = "#${BUILD_NUMBER} - ${APP_VERSION}"
+                }
+            }
+        }
+
+        stage('Build') {
+            steps {
+                container('maven') {
+                    sh '''
+                        echo "Java version:"
+                        java -version
+                        echo "Maven version:"
+                        mvn -version
+                        
+                        # 编译项目（跳过测试）
+                        mvn ${MAVEN_CLI_OPTS} clean compile -DskipTests
+                    '''
+                }
+            }
+        }
+
+        stage('Test') {
+            when {
+                expression { return !params.SKIP_TESTS }
+            }
+            parallel {
+                stage('Unit Tests') {
+                    steps {
+                        container('maven') {
+                            sh '''
+                                mvn ${MAVEN_CLI_OPTS} test \
+                                    -Dmaven.test.failure.ignore=true
+                            '''
+                        }
+                    }
+                    post {
+                        always {
+                            junit '**/target/surefire-reports/*.xml'
+                            jacoco(
+                                execPattern: '**/target/*.exec',
+                                classPattern: '**/target/classes',
+                                sourcePattern: '**/src/main/java',
+                                exclusionPattern: '**/test/**'
+                            )
+                        }
+                    }
+                }
+
+                stage('Integration Tests') {
+                    steps {
+                        container('maven') {
+                            sh '''
+                                mvn ${MAVEN_CLI_OPTS} verify \
+                                    -DskipUnitTests=true \
+                                    -Dmaven.test.failure.ignore=true \
+                                    -Pintegration-test
+                            '''
+                        }
+                    }
+                    post {
+                        always {
+                            junit '**/target/failsafe-reports/*.xml'
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Code Quality') {
+            parallel {
+                stage('SonarQube Analysis') {
+                    when {
+                        allOf {
+                            expression { return !params.SKIP_SONAR }
+                            branch 'main'
+                        }
+                    }
+                    steps {
+                        container('maven') {
+                            withSonarQubeEnv('SonarQube') {
+                                sh '''
+                                    mvn ${MAVEN_CLI_OPTS} sonar:sonar \
+                                        -Dsonar.projectKey=${APP_NAME} \
+                                        -Dsonar.projectName="${APP_NAME}" \
+                                        -Dsonar.java.coveragePlugin=jacoco \
+                                        -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
+                                '''
+                            }
+                        }
+                    }
+                }
+
+                stage('OWASP Dependency Check') {
+                    when {
+                        expression { return params.RUN_OWASP }
+                    }
+                    steps {
+                        container('maven') {
+                            sh '''
+                                mvn ${MAVEN_CLI_OPTS} org.owasp:dependency-check-maven:check \
+                                    -DfailBuildOnCVSS=8 \
+                                    -DsuppressionsLocation=owasp-suppressions.xml
+                            '''
+                        }
+                    }
+                    post {
+                        always {
+                            dependencyCheckPublisher pattern: '**/target/dependency-check-report.xml'
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Quality Gate') {
+            when {
+                allOf {
+                    expression { return !params.SKIP_SONAR }
+                    branch 'main'
+                }
+            }
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+
+        stage('Package') {
+            steps {
+                container('maven') {
+                    sh '''
+                        mvn ${MAVEN_CLI_OPTS} package -DskipTests
+                        
+                        # 显示构建产物
+                        ls -la target/*.jar
+                    '''
+                }
+            }
+        }
+
+        stage('Build Docker Image') {
+            when {
+                anyOf {
+                    branch 'main'
+                    branch 'develop'
+                    expression { return params.DEPLOY_ENV != 'none' }
+                }
+            }
+            steps {
+                container('docker') {
+                    script {
+                        docker.withRegistry("https://${DOCKER_REGISTRY}", 'docker-hub') {
+                            def image = docker.build("${IMAGE_NAME}:${IMAGE_TAG}")
+                            
+                            // 推送带版本号的镜像
+                            image.push()
+                            
+                            // 推送 latest 标签 (仅 main 分支)
+                            if (env.GIT_BRANCH == 'main') {
+                                image.push('latest')
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Deploy to Kubernetes') {
+            when {
+                expression { return params.DEPLOY_ENV != 'none' }
+            }
+            steps {
+                script {
+                    def envConfig = [
+                        'development': [namespace: 'dev', replicas: 1],
+                        'staging': [namespace: 'staging', replicas: 2],
+                        'production': [namespace: 'prod', replicas: 3]
+                    ]
+                    
+                    def config = envConfig[params.DEPLOY_ENV]
+                    
+                    container('kubectl') {
+                        withCredentials([file(credentialsId: 'kubeconfig', variable: 'KUBECONFIG')]) {
+                            sh """
+                                # 更新 Kubernetes 部署
+                                kubectl set image deployment/${APP_NAME} \
+                                    ${APP_NAME}=${IMAGE_NAME}:${IMAGE_TAG} \
+                                    -n ${config.namespace}
+                                
+                                # 等待部署完成
+                                kubectl rollout status deployment/${APP_NAME} \
+                                    -n ${config.namespace} \
+                                    --timeout=300s
+                                
+                                # 调整副本数
+                                kubectl scale deployment/${APP_NAME} \
+                                    --replicas=${config.replicas} \
+                                    -n ${config.namespace}
+                            """
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Deploy via SSH') {
+            when {
+                allOf {
+                    expression { return params.DEPLOY_ENV != 'none' }
+                    expression { return !fileExists('.kubernetes') }  // 无 K8s 配置时使用 SSH
+                }
+            }
+            steps {
+                script {
+                    def deployConfig = [
+                        'development': [host: 'dev.example.com', port: '8080'],
+                        'staging': [host: 'staging.example.com', port: '8080'],
+                        'production': [host: 'prod.example.com', port: '8080']
+                    ]
+                    
+                    def config = deployConfig[params.DEPLOY_ENV]
+                    
+                    sshagent(['deploy-ssh-key']) {
+                        sh """
+                            ssh -o StrictHostKeyChecking=no deploy@${config.host} '
+                                docker pull ${IMAGE_NAME}:${IMAGE_TAG}
+                                docker stop ${APP_NAME} || true
+                                docker rm ${APP_NAME} || true
+                                docker run -d \
+                                    --name ${APP_NAME} \
+                                    --restart unless-stopped \
+                                    -p ${config.port}:8080 \
+                                    -e SPRING_PROFILES_ACTIVE=${params.DEPLOY_ENV} \
+                                    -e JAVA_OPTS="-Xmx512m -Xms256m" \
+                                    ${IMAGE_NAME}:${IMAGE_TAG}
+                            '
+                        """
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            // 归档 JAR 包
+            archiveArtifacts artifacts: '**/target/*.jar', allowEmptyArchive: true
+            
+            // 发布测试报告
+            publishHTML(target: [
+                allowMissing: true,
+                alwaysLinkToLastBuild: true,
+                keepAll: true,
+                reportDir: 'target/site/jacoco',
+                reportFiles: 'index.html',
+                reportName: 'JaCoCo Coverage Report'
+            ])
+            
+            cleanWs()
+        }
+
+        success {
+            script {
+                if (params.DEPLOY_ENV != 'none') {
+                    dingtalk(
+                        robot: 'dingding-robot',
+                        type: 'MARKDOWN',
+                        title: "✅ 部署成功: ${APP_NAME}",
+                        text: [
+                            "### ✅ Spring Boot 部署成功",
+                            "- 应用: ${APP_NAME}",
+                            "- 版本: ${APP_VERSION}",
+                            "- 分支: ${env.GIT_BRANCH}",
+                            "- 环境: ${params.DEPLOY_ENV}",
+                            "- 构建号: ${BUILD_NUMBER}",
+                            "- [查看详情](${BUILD_URL})"
+                        ]
+                    )
+                }
+            }
+        }
+
+        failure {
+            script {
+                dingtalk(
+                    robot: 'dingding-robot',
+                    type: 'MARKDOWN',
+                    title: "❌ 构建失败: ${APP_NAME}",
+                    text: [
+                        "### ❌ Spring Boot 构建失败",
+                        "- 应用: ${APP_NAME}",
+                        "- 版本: ${APP_VERSION}",
+                        "- 分支: ${env.GIT_BRANCH}",
+                        "- 构建号: ${BUILD_NUMBER}",
+                        "- [查看日志](${BUILD_URL}console)"
+                    ]
+                )
+                
+                emailext(
+                    subject: "Jenkins 构建失败: ${APP_NAME} #${BUILD_NUMBER}",
+                    body: """
+                        <h2>构建失败</h2>
+                        <p>应用: ${APP_NAME}</p>
+                        <p>版本: ${APP_VERSION}</p>
+                        <p>分支: ${env.GIT_BRANCH}</p>
+                        <p>构建号: ${BUILD_NUMBER}</p>
+                        <p><a href="${BUILD_URL}">查看详情</a></p>
+                    """,
+                    recipientProviders: [developers(), requestor()],
+                    mimeType: 'text/html'
+                )
+            }
+        }
+    }
+}
+

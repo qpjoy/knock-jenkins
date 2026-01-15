@@ -1,0 +1,193 @@
+# Jenkins GitLab 集成配置
+# 适用于 Jenkins Configuration as Code (JCasC)
+
+# ==================== GitLab 连接配置 ====================
+unclassified:
+  gitLabConnectionConfig:
+    connections:
+      - name: "GitLab"
+        # GitLab 服务器地址
+        url: "${GITLAB_URL:-https://gitlab.com}"
+        # API Token 凭据 ID
+        apiTokenId: "gitlab-api-token"
+        # 客户端构建器
+        clientBuilderId: "autodetect"
+        # 忽略 SSL 证书验证（仅用于自签名证书环境）
+        ignoreCertificateErrors: false
+        # 连接超时（秒）
+        connectionTimeout: 10
+        # 读取超时（秒）
+        readTimeout: 10
+    
+    # 是否使用 GitLab Auth 插件进行认证
+    useAuthenticatedEndpoint: true
+
+# ==================== GitLab 分支源配置 ====================
+  gitLabServers:
+    servers:
+      - name: "GitLab"
+        serverUrl: "${GITLAB_URL:-https://gitlab.com}"
+        credentialsId: "gitlab-api-token"
+        manageWebHooks: true
+        manageSystemHooks: false
+
+# ==================== 凭据配置 ====================
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          # GitLab API Token（用于 API 调用）
+          - gitLabApiTokenImpl:
+              scope: GLOBAL
+              id: "gitlab-api-token"
+              apiToken: "${GITLAB_API_TOKEN}"
+              description: "GitLab API Token"
+          
+          # GitLab 用户凭据（用于代码克隆）
+          - usernamePassword:
+              scope: GLOBAL
+              id: "gitlab-user"
+              username: "${GITLAB_USERNAME}"
+              password: "${GITLAB_PASSWORD}"
+              description: "GitLab Username/Password"
+          
+          # GitLab SSH 密钥
+          - basicSSHUserPrivateKey:
+              scope: GLOBAL
+              id: "gitlab-ssh-key"
+              username: "git"
+              privateKeySource:
+                directEntry:
+                  privateKey: "${GITLAB_SSH_KEY}"
+              description: "GitLab SSH Key"
+
+# ==================== Webhook 配置 ====================
+# 在 GitLab 项目中配置以下 Webhook:
+#
+# URL: https://jenkins.example.com/project/YOUR_JOB_NAME
+# 或: https://jenkins.example.com/gitlab/build_now
+#
+# 触发事件:
+#   - Push events
+#   - Merge request events
+#   - Tag push events
+#
+# Secret Token: 配置在 Jenkins 任务中
+# SSL Verification: Enable
+
+# ==================== 示例任务配置 ====================
+jobs:
+  - script: |
+      // GitLab 多分支流水线任务
+      multibranchPipelineJob('gitlab-example') {
+        description('GitLab 多分支流水线示例')
+        
+        branchSources {
+          branchSource {
+            source {
+              gitLab {
+                // GitLab 连接
+                serverName('GitLab')
+                // 项目所有者
+                projectOwner('namespace')
+                // 项目名称
+                projectPath('namespace/project')
+                // 凭据
+                credentialsId('gitlab-api-token')
+                
+                // 分支发现
+                traits {
+                  // 发现分支
+                  gitLabBranchDiscovery {
+                    strategyId(1) // 1=所有分支, 2=仅有 MR 的分支, 3=仅无 MR 的分支
+                  }
+                  // 发现 Merge Request
+                  gitLabMergeRequestDiscovery {
+                    strategyId(1) // 1=MR 源分支, 2=MR 合并后
+                  }
+                  // 发现 Tag
+                  gitLabTagDiscovery()
+                  // 忽略分支
+                  headRegexFilter {
+                    regex('feature/.*|bugfix/.*|hotfix/.*|main|develop')
+                  }
+                }
+              }
+            }
+          }
+        }
+        
+        // 孤儿分支策略
+        orphanedItemStrategy {
+          discardOldItems {
+            numToKeep(20)
+            daysToKeep(30)
+          }
+        }
+        
+        // 触发器
+        triggers {
+          periodicFolderTrigger {
+            interval('1h')
+          }
+        }
+        
+        // 属性
+        factory {
+          workflowBranchProjectFactory {
+            scriptPath('Jenkinsfile')
+          }
+        }
+      }
+      
+      // GitLab 普通流水线任务
+      pipelineJob('gitlab-pipeline-example') {
+        description('GitLab 流水线示例')
+        
+        properties {
+          // GitLab 连接
+          gitLabConnection {
+            gitLabConnection('GitLab')
+          }
+          
+          // 构建参数
+          pipelineTriggers {
+            triggers {
+              // GitLab 触发器
+              gitlab {
+                triggerOnPush(true)
+                triggerOnMergeRequest(true)
+                triggerOnAcceptedMergeRequest(true)
+                triggerOnClosedMergeRequest(false)
+                triggerOnNoteRequest(true)
+                noteRegex('Jenkins please retry a build')
+                setBuildDescription(true)
+                addNoteOnMergeRequest(true)
+                addCiMessage(true)
+                addVoteOnMergeRequest(true)
+                acceptMergeRequestOnSuccess(false)
+                branchFilterType('NameBasedFilter')
+                includeBranchesSpec('main,develop,feature/*')
+                excludeBranchesSpec('')
+                secretToken('${GITLAB_WEBHOOK_SECRET}')
+              }
+            }
+          }
+        }
+        
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote {
+                  url('${GITLAB_URL}/namespace/project.git')
+                  credentials('gitlab-ssh-key')
+                }
+                branch('*/main')
+              }
+            }
+            scriptPath('Jenkinsfile')
+          }
+        }
+      }
+

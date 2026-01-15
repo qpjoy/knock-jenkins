@@ -1,0 +1,71 @@
+# Jenkins
+*.war
+secrets/
+.jenkins/
+
+# Docker
+.docker/
+
+# Environment files
+.env
+.env.*
+!env.example.txt
+
+# Logs
+*.log
+logs/
+
+# Backup files
+*.bak
+*.backup
+backup/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Maven
+target/
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+
+# Gradle
+.gradle/
+build/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+venv/
+.venv/
+
+# Test outputs
+coverage/
+test-results/
+junit*.xml
+
+# Build artifacts
+dist/
+out/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+

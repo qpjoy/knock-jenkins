@@ -1,0 +1,239 @@
+# Jenkins 基于角色的访问控制 (RBAC) 配置
+# 适用于 10 人左右团队
+#
+# 需要插件: role-strategy
+
+# ==================== 角色定义 ====================
+roles:
+  # 全局角色
+  global:
+    # 管理员 - 完全控制
+    admin:
+      description: "系统管理员，拥有所有权限"
+      permissions:
+        - Overall/Administer
+        - Overall/Read
+        - Overall/SystemRead
+      members:
+        users:
+          - admin
+          - tech-lead
+        groups:
+          - admins
+
+    # 运维工程师 - 系统配置和部署
+    ops:
+      description: "运维工程师，负责系统维护和部署"
+      permissions:
+        - Overall/Read
+        - Overall/SystemRead
+        - Agent/Build
+        - Agent/Configure
+        - Agent/Connect
+        - Agent/Create
+        - Agent/Delete
+        - Agent/Disconnect
+        - Credentials/View
+        - Job/Build
+        - Job/Cancel
+        - Job/Configure
+        - Job/Create
+        - Job/Delete
+        - Job/Read
+        - Job/Workspace
+        - Run/Delete
+        - Run/Replay
+        - Run/Update
+        - View/Configure
+        - View/Create
+        - View/Delete
+        - View/Read
+      members:
+        users:
+          - ops-engineer
+        groups:
+          - operations
+
+    # 开发者 - 构建和查看
+    developer:
+      description: "开发人员，可构建和查看项目"
+      permissions:
+        - Overall/Read
+        - Job/Build
+        - Job/Cancel
+        - Job/Read
+        - Job/Workspace
+        - Run/Replay
+        - Run/Update
+        - View/Read
+      members:
+        users:
+          - developer1
+          - developer2
+          - developer3
+          - developer4
+        groups:
+          - developers
+
+    # 测试工程师 - 触发测试构建
+    tester:
+      description: "测试工程师，可触发测试并查看结果"
+      permissions:
+        - Overall/Read
+        - Job/Build
+        - Job/Cancel
+        - Job/Read
+        - Run/Update
+        - View/Read
+      members:
+        users:
+          - tester
+        groups:
+          - qa
+
+    # 访客 - 只读
+    viewer:
+      description: "只读用户，只能查看"
+      permissions:
+        - Overall/Read
+        - Job/Read
+        - View/Read
+      members:
+        groups:
+          - guests
+
+  # 项目角色 (按项目/文件夹分配)
+  project:
+    # 前端项目管理员
+    frontend-admin:
+      pattern: "frontend/.*"
+      description: "前端项目管理员"
+      permissions:
+        - Job/Build
+        - Job/Cancel
+        - Job/Configure
+        - Job/Create
+        - Job/Delete
+        - Job/Read
+        - Job/Workspace
+        - Run/Delete
+        - Run/Replay
+        - Run/Update
+      members:
+        users:
+          - frontend-lead
+        groups:
+          - frontend-team
+
+    # 前端项目开发者
+    frontend-dev:
+      pattern: "frontend/.*"
+      description: "前端开发人员"
+      permissions:
+        - Job/Build
+        - Job/Cancel
+        - Job/Read
+        - Job/Workspace
+        - Run/Replay
+        - Run/Update
+      members:
+        users:
+          - frontend-dev1
+          - frontend-dev2
+          - frontend-dev3
+
+    # 后端项目管理员
+    backend-admin:
+      pattern: "backend/.*"
+      description: "后端项目管理员"
+      permissions:
+        - Job/Build
+        - Job/Cancel
+        - Job/Configure
+        - Job/Create
+        - Job/Delete
+        - Job/Read
+        - Job/Workspace
+        - Run/Delete
+        - Run/Replay
+        - Run/Update
+      members:
+        users:
+          - backend-lead
+        groups:
+          - backend-team
+
+    # 后端项目开发者
+    backend-dev:
+      pattern: "backend/.*"
+      description: "后端开发人员"
+      permissions:
+        - Job/Build
+        - Job/Cancel
+        - Job/Read
+        - Job/Workspace
+        - Run/Replay
+        - Run/Update
+      members:
+        users:
+          - backend-dev1
+          - backend-dev2
+          - backend-dev3
+          - backend-dev4
+
+    # DevOps 项目
+    devops-admin:
+      pattern: "devops/.*"
+      description: "DevOps 项目管理"
+      permissions:
+        - Job/Build
+        - Job/Cancel
+        - Job/Configure
+        - Job/Create
+        - Job/Delete
+        - Job/Read
+        - Job/Workspace
+        - Run/Delete
+        - Run/Replay
+        - Run/Update
+      members:
+        users:
+          - ops-engineer
+          - tech-lead
+
+# ==================== 权限说明 ====================
+# 
+# Overall 权限:
+#   - Administer: 系统管理员权限
+#   - Read: 登录和查看 Jenkins
+#   - SystemRead: 查看系统信息
+#
+# Job 权限:
+#   - Build: 触发构建
+#   - Cancel: 取消构建
+#   - Configure: 配置任务
+#   - Create: 创建任务
+#   - Delete: 删除任务
+#   - Read: 查看任务
+#   - Workspace: 查看工作空间
+#
+# Run 权限:
+#   - Delete: 删除构建记录
+#   - Replay: 重放流水线
+#   - Update: 更新构建描述
+#
+# Credentials 权限:
+#   - Create: 创建凭据
+#   - Delete: 删除凭据
+#   - ManageDomains: 管理域
+#   - Update: 更新凭据
+#   - View: 查看凭据
+#
+# Agent 权限:
+#   - Build: 在节点上构建
+#   - Configure: 配置节点
+#   - Connect: 连接节点
+#   - Create: 创建节点
+#   - Delete: 删除节点
+#   - Disconnect: 断开节点
+

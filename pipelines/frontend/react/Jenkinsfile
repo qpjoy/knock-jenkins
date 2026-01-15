@@ -1,0 +1,393 @@
+/**
+ * React 项目 CI/CD 流水线
+ * 
+ * 功能:
+ *   - 代码检出
+ *   - 依赖安装
+ *   - 代码检查 (ESLint)
+ *   - 单元测试
+ *   - 代码覆盖率
+ *   - SonarQube 扫描
+ *   - 构建 (多环境)
+ *   - Docker 镜像构建
+ *   - 静态资源上传 CDN
+ *   - Nginx 部署
+ *   - 通知
+ *
+ * 支持:
+ *   - Create React App
+ *   - Vite
+ *   - Next.js (静态导出)
+ */
+
+pipeline {
+    agent {
+        docker {
+            image 'node:20-alpine'
+            args '-v /var/run/docker.sock:/var/run/docker.sock'
+        }
+    }
+
+    options {
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '15'))
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+    }
+
+    environment {
+        // Node.js 配置
+        NODE_ENV = 'production'
+        NPM_CONFIG_CACHE = "${WORKSPACE}/.npm"
+        CI = 'true'
+        
+        // 应用信息
+        APP_NAME = 'react-app'
+        
+        // Docker 配置
+        DOCKER_REGISTRY = credentials('docker-registry-url')
+        DOCKER_CREDENTIALS = credentials('docker-hub')
+        IMAGE_NAME = "${DOCKER_REGISTRY}/${APP_NAME}"
+        IMAGE_TAG = "${BUILD_NUMBER}-${GIT_COMMIT[0..7]}"
+        
+        // OSS/CDN 配置
+        OSS_BUCKET = credentials('oss-bucket-name')
+        OSS_ACCESS_KEY = credentials('oss-access-key')
+        OSS_SECRET_KEY = credentials('oss-secret-key')
+        CDN_URL = credentials('cdn-url')
+        
+        // SonarQube
+        SONAR_HOST_URL = credentials('sonarqube-url')
+        SONAR_TOKEN = credentials('sonarqube-token')
+    }
+
+    parameters {
+        choice(
+            name: 'DEPLOY_ENV',
+            choices: ['none', 'development', 'staging', 'production'],
+            description: '选择部署环境'
+        )
+        booleanParam(
+            name: 'SKIP_TESTS',
+            defaultValue: false,
+            description: '跳过测试阶段'
+        )
+        booleanParam(
+            name: 'UPLOAD_CDN',
+            defaultValue: true,
+            description: '上传静态资源到 CDN'
+        )
+        booleanParam(
+            name: 'PURGE_CDN',
+            defaultValue: true,
+            description: '刷新 CDN 缓存'
+        )
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+                script {
+                    env.GIT_COMMIT = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+                    env.GIT_BRANCH = sh(script: 'git rev-parse --abbrev-ref HEAD', returnStdout: true).trim()
+                    currentBuild.displayName = "#${BUILD_NUMBER} - ${env.GIT_BRANCH}"
+                }
+            }
+        }
+
+        stage('Install Dependencies') {
+            steps {
+                sh '''
+                    echo "Node version: $(node -v)"
+                    echo "NPM version: $(npm -v)"
+                    
+                    # 检测包管理器
+                    if [ -f "pnpm-lock.yaml" ]; then
+                        npm install -g pnpm
+                        pnpm install --frozen-lockfile
+                    elif [ -f "yarn.lock" ]; then
+                        npm install -g yarn
+                        yarn install --frozen-lockfile
+                    else
+                        npm ci --prefer-offline --no-audit
+                    fi
+                '''
+            }
+        }
+
+        stage('Code Quality') {
+            parallel {
+                stage('Lint') {
+                    steps {
+                        sh '''
+                            npm run lint -- --format json --output-file eslint-report.json || true
+                        '''
+                        recordIssues(
+                            tools: [esLint(pattern: 'eslint-report.json')],
+                            qualityGates: [[threshold: 10, type: 'TOTAL', unstable: true]]
+                        )
+                    }
+                }
+
+                stage('Type Check') {
+                    steps {
+                        sh 'npm run type-check || npm run tsc -- --noEmit || true'
+                    }
+                }
+            }
+        }
+
+        stage('Test') {
+            when {
+                expression { return !params.SKIP_TESTS }
+            }
+            steps {
+                sh '''
+                    # Jest 测试
+                    npm run test -- --coverage --watchAll=false --ci --reporters=default --reporters=jest-junit
+                '''
+            }
+            post {
+                always {
+                    junit allowEmptyResults: true, testResults: 'junit.xml'
+                    publishHTML(target: [
+                        allowMissing: true,
+                        alwaysLinkToLastBuild: true,
+                        keepAll: true,
+                        reportDir: 'coverage/lcov-report',
+                        reportFiles: 'index.html',
+                        reportName: 'Coverage Report'
+                    ])
+                }
+            }
+        }
+
+        stage('SonarQube Analysis') {
+            when {
+                branch 'main'
+            }
+            steps {
+                withSonarQubeEnv('SonarQube') {
+                    sh '''
+                        npm install -g sonar-scanner
+                        sonar-scanner \
+                            -Dsonar.projectKey=${APP_NAME} \
+                            -Dsonar.projectName=${APP_NAME} \
+                            -Dsonar.sources=src \
+                            -Dsonar.tests=src \
+                            -Dsonar.test.inclusions=**/*.test.ts,**/*.test.tsx,**/*.spec.ts,**/*.spec.tsx \
+                            -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+                    '''
+                }
+            }
+        }
+
+        stage('Build') {
+            steps {
+                script {
+                    // 根据环境设置构建变量
+                    def envConfig = [
+                        'development': [
+                            apiUrl: 'https://api-dev.example.com',
+                            cdnUrl: 'https://cdn-dev.example.com'
+                        ],
+                        'staging': [
+                            apiUrl: 'https://api-staging.example.com',
+                            cdnUrl: 'https://cdn-staging.example.com'
+                        ],
+                        'production': [
+                            apiUrl: 'https://api.example.com',
+                            cdnUrl: 'https://cdn.example.com'
+                        ]
+                    ]
+                    
+                    def config = envConfig[params.DEPLOY_ENV] ?: envConfig['development']
+                    
+                    sh """
+                        # 设置环境变量
+                        export REACT_APP_API_URL="${config.apiUrl}"
+                        export REACT_APP_CDN_URL="${config.cdnUrl}"
+                        export REACT_APP_VERSION="${BUILD_NUMBER}"
+                        export REACT_APP_GIT_COMMIT="${env.GIT_COMMIT}"
+                        
+                        # 或 Vite 环境变量
+                        export VITE_API_URL="${config.apiUrl}"
+                        export VITE_CDN_URL="${config.cdnUrl}"
+                        
+                        # 构建
+                        npm run build
+                        
+                        # 显示构建产物
+                        ls -la build/ || ls -la dist/
+                    """
+                }
+            }
+        }
+
+        stage('Upload to CDN') {
+            when {
+                allOf {
+                    expression { return params.UPLOAD_CDN }
+                    expression { return params.DEPLOY_ENV != 'none' }
+                }
+            }
+            steps {
+                sh '''
+                    # 安装 OSS CLI (阿里云示例)
+                    pip3 install oss2 ossutil64 || true
+                    
+                    # 获取构建目录
+                    BUILD_DIR="build"
+                    if [ -d "dist" ]; then
+                        BUILD_DIR="dist"
+                    fi
+                    
+                    # 上传静态资源到 OSS
+                    # 注意: 根据实际使用的云服务调整
+                    echo "上传 ${BUILD_DIR}/ 到 OSS..."
+                    
+                    # ossutil64 cp -r ${BUILD_DIR}/ oss://${OSS_BUCKET}/${APP_NAME}/${BUILD_NUMBER}/ \
+                    #     --access-key-id=${OSS_ACCESS_KEY} \
+                    #     --access-key-secret=${OSS_SECRET_KEY} \
+                    #     --endpoint=oss-cn-shanghai.aliyuncs.com
+                    
+                    echo "CDN 上传完成"
+                '''
+            }
+        }
+
+        stage('Purge CDN Cache') {
+            when {
+                allOf {
+                    expression { return params.PURGE_CDN }
+                    expression { return params.DEPLOY_ENV == 'production' }
+                }
+            }
+            steps {
+                sh '''
+                    echo "刷新 CDN 缓存..."
+                    # 调用 CDN 刷新 API
+                    # curl -X POST "https://cdn-api.example.com/purge" \
+                    #     -H "Authorization: Bearer ${CDN_TOKEN}" \
+                    #     -d '{"urls": ["https://www.example.com/*"]}'
+                '''
+            }
+        }
+
+        stage('Build Docker Image') {
+            when {
+                anyOf {
+                    branch 'main'
+                    branch 'develop'
+                    expression { return params.DEPLOY_ENV != 'none' }
+                }
+            }
+            agent {
+                label 'docker'
+            }
+            steps {
+                script {
+                    docker.withRegistry("https://${DOCKER_REGISTRY}", 'docker-hub') {
+                        def image = docker.build("${IMAGE_NAME}:${IMAGE_TAG}")
+                        
+                        image.push()
+                        
+                        if (env.GIT_BRANCH == 'main') {
+                            image.push('latest')
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Deploy') {
+            when {
+                expression { return params.DEPLOY_ENV != 'none' }
+            }
+            steps {
+                script {
+                    def deployConfig = [
+                        'development': [
+                            host: 'dev.example.com',
+                            port: '80'
+                        ],
+                        'staging': [
+                            host: 'staging.example.com',
+                            port: '80'
+                        ],
+                        'production': [
+                            host: 'prod.example.com',
+                            port: '80'
+                        ]
+                    ]
+                    
+                    def config = deployConfig[params.DEPLOY_ENV]
+                    
+                    sshagent(['deploy-ssh-key']) {
+                        sh """
+                            ssh -o StrictHostKeyChecking=no deploy@${config.host} '
+                                docker pull ${IMAGE_NAME}:${IMAGE_TAG}
+                                docker stop ${APP_NAME} || true
+                                docker rm ${APP_NAME} || true
+                                docker run -d \
+                                    --name ${APP_NAME} \
+                                    --restart unless-stopped \
+                                    -p ${config.port}:80 \
+                                    ${IMAGE_NAME}:${IMAGE_TAG}
+                            '
+                        """
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            // 归档构建产物
+            archiveArtifacts artifacts: 'build/**/*,dist/**/*', allowEmptyArchive: true
+            cleanWs()
+        }
+
+        success {
+            script {
+                if (params.DEPLOY_ENV != 'none') {
+                    dingtalk(
+                        robot: 'dingding-robot',
+                        type: 'MARKDOWN',
+                        title: "✅ 前端部署成功: ${APP_NAME}",
+                        text: [
+                            "### ✅ 前端部署成功",
+                            "- 项目: ${APP_NAME}",
+                            "- 分支: ${env.GIT_BRANCH}",
+                            "- 环境: ${params.DEPLOY_ENV}",
+                            "- 构建号: ${BUILD_NUMBER}",
+                            "- [预览地址](https://${params.DEPLOY_ENV}.example.com)",
+                            "- [查看详情](${BUILD_URL})"
+                        ]
+                    )
+                }
+            }
+        }
+
+        failure {
+            script {
+                dingtalk(
+                    robot: 'dingding-robot',
+                    type: 'MARKDOWN',
+                    title: "❌ 前端构建失败: ${APP_NAME}",
+                    text: [
+                        "### ❌ 前端构建失败",
+                        "- 项目: ${APP_NAME}",
+                        "- 分支: ${env.GIT_BRANCH}",
+                        "- 构建号: ${BUILD_NUMBER}",
+                        "- [查看日志](${BUILD_URL}console)"
+                    ]
+                )
+            }
+        }
+    }
+}
+

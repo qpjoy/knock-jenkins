@@ -1,0 +1,84 @@
+# Jenkins Recommended Plugins
+# For small/medium team CI/CD needs
+#
+# Usage:
+#   jenkins-plugin-cli --plugin-file plugins.txt
+
+# ==================== Core Pipeline ====================
+workflow-aggregator:latest
+pipeline-stage-view:latest
+pipeline-graph-view:latest
+pipeline-utility-steps:latest
+
+# Blue Ocean UI
+blueocean:latest
+
+# Git Integration
+git:latest
+git-client:latest
+github:latest
+github-branch-source:latest
+
+# ==================== Repository Integration ====================
+# GitLab
+gitlab-plugin:latest
+gitlab-branch-source:latest
+
+# ==================== Credentials ====================
+credentials:latest
+credentials-binding:latest
+ssh-credentials:latest
+ssh-agent:latest
+
+# ==================== Authorization ====================
+role-strategy:latest
+matrix-auth:latest
+authorize-project:latest
+cloudbees-folder:latest
+
+# ==================== Build Tools ====================
+nodejs:latest
+maven-plugin:latest
+gradle:latest
+docker-plugin:latest
+docker-workflow:latest
+docker-commons:latest
+
+# ==================== Code Quality ====================
+sonar:latest
+jacoco:latest
+warnings-ng:latest
+
+# ==================== Deployment ====================
+publish-over-ssh:latest
+ssh-steps:latest
+kubernetes:latest
+kubernetes-cli:latest
+
+# ==================== Notifications ====================
+email-ext:latest
+slack:latest
+
+# ==================== Utilities ====================
+timestamper:latest
+build-name-setter:latest
+ws-cleanup:latest
+build-timeout:latest
+rebuild:latest
+generic-webhook-trigger:latest
+
+# ==================== Monitoring ====================
+monitoring:latest
+disk-usage:latest
+
+# ==================== UI ====================
+dashboard-view:latest
+simple-theme-plugin:latest
+dark-theme:latest
+
+# ==================== Security ====================
+audit-trail:latest
+
+# ==================== Configuration as Code ====================
+configuration-as-code:latest
+job-dsl:latest

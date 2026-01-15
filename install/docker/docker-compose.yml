@@ -1,0 +1,42 @@
+# Jenkins Docker Compose - Simple Version
+# Uses official Jenkins image without custom plugins
+#
+# Usage:
+#   docker-compose up -d
+#   docker-compose logs -f jenkins
+
+version: '3.8'
+
+volumes:
+  jenkins-data:
+
+services:
+  jenkins:
+    image: jenkins/jenkins:lts-jdk17
+    container_name: jenkins
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+      - "50000:50000"
+    environment:
+      - TZ=Asia/Shanghai
+      - JAVA_OPTS=-Xmx1g -Xms512m
+    volumes:
+      - jenkins-data:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+
+# Usage:
+#
+# Start:
+#   docker-compose up -d
+#
+# View logs:
+#   docker-compose logs -f jenkins
+#
+# Get initial password:
+#   docker exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword
+#
+# Stop:
+#   docker-compose down
+#
+# Access: http://localhost:8080
