@@ -1,0 +1,60 @@
+version: '3.8'
+
+services:
+  wireguard:
+    image: linuxserver/wireguard:latest
+    container_name: wireguard
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Asia/Shanghai
+      # VPN 服务器公网地址
+      - SERVERURL=vpn.company.com
+      - SERVERPORT=51820
+      # 客户端配置，逗号分隔
+      - PEERS=dev1,dev2,dev3,ops1,ops2,manager1
+      - PEERDNS=auto
+      - INTERNAL_SUBNET=10.8.0.0
+      - ALLOWEDIPS=0.0.0.0/0
+      - LOG_CONFS=true
+    volumes:
+      - ./config:/config
+      - /lib/modules:/lib/modules
+    ports:
+      - 51820:51820/udp
+    sysctls:
+      - net.ipv4.conf.all.src_valid_mark=1
+      - net.ipv4.ip_forward=1
+    restart: unless-stopped
+
+  # WireGuard UI 管理界面 (可选)
+  wireguard-ui:
+    image: ngoduykhanh/wireguard-ui:latest
+    container_name: wireguard-ui
+    depends_on:
+      - wireguard
+    cap_add:
+      - NET_ADMIN
+    network_mode: service:wireguard
+    environment:
+      - SENDGRID_API_KEY=
+      - EMAIL_FROM_ADDRESS=
+      - EMAIL_FROM_NAME=
+      - SESSION_SECRET=your-session-secret
+      - WGUI_USERNAME=admin
+      - WGUI_PASSWORD=admin123
+      - WG_CONF_TEMPLATE=
+      - WGUI_MANAGE_START=true
+      - WGUI_MANAGE_RESTART=true
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+    volumes:
+      - ./db:/app/db
+      - ./config:/etc/wireguard
+    restart: unless-stopped
+

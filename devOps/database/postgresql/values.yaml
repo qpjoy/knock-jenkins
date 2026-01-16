@@ -1,0 +1,79 @@
+# PostgreSQL Helm Values
+# 高可用主从复制配置
+
+global:
+  postgresql:
+    auth:
+      postgresPassword: "your-secure-password"
+      replicationPassword: "your-replication-password"
+
+architecture: replication
+
+primary:
+  name: primary
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "1Gi"
+    limits:
+      cpu: "2"
+      memory: "4Gi"
+  persistence:
+    enabled: true
+    storageClass: "fast-ssd"
+    size: 100Gi
+  configuration: |
+    max_connections = 200
+    shared_buffers = 1GB
+    effective_cache_size = 3GB
+    maintenance_work_mem = 256MB
+    checkpoint_completion_target = 0.9
+    wal_buffers = 16MB
+    default_statistics_target = 100
+    random_page_cost = 1.1
+    effective_io_concurrency = 200
+    work_mem = 5242kB
+    min_wal_size = 1GB
+    max_wal_size = 4GB
+    max_worker_processes = 4
+    max_parallel_workers_per_gather = 2
+    max_parallel_workers = 4
+    max_parallel_maintenance_workers = 2
+    # 复制设置
+    wal_level = replica
+    max_wal_senders = 10
+    max_replication_slots = 10
+    hot_standby = on
+    # 归档设置
+    archive_mode = on
+    archive_command = 'cp %p /var/lib/postgresql/archive/%f'
+
+readReplicas:
+  name: read
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: "250m"
+      memory: "512Mi"
+    limits:
+      cpu: "1"
+      memory: "2Gi"
+  persistence:
+    enabled: true
+    storageClass: "standard-ssd"
+    size: 100Gi
+
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    namespace: monitoring
+
+backup:
+  enabled: true
+  cronjob:
+    schedule: "0 2 * * *"
+    storage:
+      storageClass: "nfs-storage"
+      size: 50Gi
+

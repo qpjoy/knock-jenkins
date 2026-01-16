@@ -1,0 +1,271 @@
+# Prometheus 告警规则
+# 应用方式: kubectl apply -f alerts.yaml
+
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: enterprise-alerts
+  namespace: monitoring
+  labels:
+    release: prometheus
+spec:
+  groups:
+    # =====================
+    # 节点告警
+    # =====================
+    - name: node-alerts
+      rules:
+        - alert: NodeDown
+          expr: up{job="node-exporter"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "节点宕机"
+            description: "节点 {{ $labels.instance }} 已宕机超过 2 分钟"
+
+        - alert: NodeHighCPU
+          expr: 100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "节点 CPU 使用率过高"
+            description: "节点 {{ $labels.instance }} CPU 使用率 {{ $value | printf \"%.2f\" }}%"
+
+        - alert: NodeHighMemory
+          expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 85
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "节点内存使用率过高"
+            description: "节点 {{ $labels.instance }} 内存使用率 {{ $value | printf \"%.2f\" }}%"
+
+        - alert: NodeDiskSpaceLow
+          expr: (1 - (node_filesystem_avail_bytes{fstype!="tmpfs"} / node_filesystem_size_bytes{fstype!="tmpfs"})) * 100 > 85
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "节点磁盘空间不足"
+            description: "节点 {{ $labels.instance }} 磁盘 {{ $labels.mountpoint }} 使用率 {{ $value | printf \"%.2f\" }}%"
+
+        - alert: NodeDiskSpaceCritical
+          expr: (1 - (node_filesystem_avail_bytes{fstype!="tmpfs"} / node_filesystem_size_bytes{fstype!="tmpfs"})) * 100 > 95
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "节点磁盘空间严重不足"
+            description: "节点 {{ $labels.instance }} 磁盘 {{ $labels.mountpoint }} 使用率 {{ $value | printf \"%.2f\" }}%，请立即处理"
+
+        - alert: NodeHighLoad
+          expr: node_load15 > (count by(instance) (node_cpu_seconds_total{mode="idle"})) * 2
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "节点负载过高"
+            description: "节点 {{ $labels.instance }} 15分钟平均负载 {{ $value | printf \"%.2f\" }}"
+
+    # =====================
+    # Kubernetes 告警
+    # =====================
+    - name: kubernetes-alerts
+      rules:
+        - alert: KubeNodeNotReady
+          expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Kubernetes 节点未就绪"
+            description: "节点 {{ $labels.node }} 未就绪超过 5 分钟"
+
+        - alert: KubePodCrashLooping
+          expr: rate(kube_pod_container_status_restarts_total[15m]) > 0.5
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Pod 频繁重启"
+            description: "Pod {{ $labels.namespace }}/{{ $labels.pod }} 在过去 15 分钟内频繁重启"
+
+        - alert: KubePodNotReady
+          expr: kube_pod_status_phase{phase=~"Pending|Unknown"} == 1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pod 未就绪"
+            description: "Pod {{ $labels.namespace }}/{{ $labels.pod }} 处于 {{ $labels.phase }} 状态超过 15 分钟"
+
+        - alert: KubeDeploymentReplicasMismatch
+          expr: kube_deployment_spec_replicas != kube_deployment_status_replicas_available
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Deployment 副本数不匹配"
+            description: "Deployment {{ $labels.namespace }}/{{ $labels.deployment }} 可用副本数不足"
+
+        - alert: KubePersistentVolumeFillingUp
+          expr: kubelet_volume_stats_available_bytes / kubelet_volume_stats_capacity_bytes < 0.15
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "PVC 存储空间不足"
+            description: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} 剩余空间不足 15%"
+
+    # =====================
+    # 数据库告警
+    # =====================
+    - name: database-alerts
+      rules:
+        - alert: PostgreSQLDown
+          expr: pg_up == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "PostgreSQL 服务宕机"
+            description: "PostgreSQL 实例 {{ $labels.instance }} 无法访问"
+
+        - alert: PostgreSQLHighConnections
+          expr: pg_stat_activity_count / pg_settings_max_connections > 0.8
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "PostgreSQL 连接数过高"
+            description: "PostgreSQL {{ $labels.instance }} 连接数使用率 {{ $value | humanizePercentage }}"
+
+        - alert: PostgreSQLReplicationLag
+          expr: pg_replication_lag_seconds > 30
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "PostgreSQL 复制延迟"
+            description: "PostgreSQL {{ $labels.instance }} 复制延迟 {{ $value }} 秒"
+
+        - alert: RedisDown
+          expr: redis_up == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Redis 服务宕机"
+            description: "Redis 实例 {{ $labels.instance }} 无法访问"
+
+        - alert: RedisHighMemory
+          expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.85
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Redis 内存使用率过高"
+            description: "Redis {{ $labels.instance }} 内存使用率 {{ $value | humanizePercentage }}"
+
+    # =====================
+    # Elasticsearch 告警
+    # =====================
+    - name: elasticsearch-alerts
+      rules:
+        - alert: ElasticsearchClusterRed
+          expr: elasticsearch_cluster_health_status{color="red"} == 1
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Elasticsearch 集群状态为红色"
+            description: "Elasticsearch 集群 {{ $labels.cluster }} 状态为红色，存在未分配的主分片"
+
+        - alert: ElasticsearchClusterYellow
+          expr: elasticsearch_cluster_health_status{color="yellow"} == 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Elasticsearch 集群状态为黄色"
+            description: "Elasticsearch 集群 {{ $labels.cluster }} 状态为黄色，存在未分配的副本分片"
+
+        - alert: ElasticsearchHeapTooHigh
+          expr: elasticsearch_jvm_memory_used_bytes{area="heap"} / elasticsearch_jvm_memory_max_bytes{area="heap"} > 0.85
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Elasticsearch JVM 堆内存过高"
+            description: "Elasticsearch 节点 {{ $labels.name }} JVM 堆内存使用率 {{ $value | humanizePercentage }}"
+
+        - alert: ElasticsearchDiskSpaceLow
+          expr: elasticsearch_filesystem_data_available_bytes / elasticsearch_filesystem_data_size_bytes < 0.2
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Elasticsearch 磁盘空间不足"
+            description: "Elasticsearch 节点 {{ $labels.name }} 磁盘剩余空间不足 20%"
+
+    # =====================
+    # 应用告警
+    # =====================
+    - name: application-alerts
+      rules:
+        - alert: HighErrorRate
+          expr: |
+            sum(rate(http_requests_total{status=~"5.."}[5m])) by (service)
+            /
+            sum(rate(http_requests_total[5m])) by (service)
+            > 0.05
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "服务错误率过高"
+            description: "服务 {{ $labels.service }} 错误率 {{ $value | humanizePercentage }}"
+
+        - alert: HighLatency
+          expr: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (service, le)) > 2
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "服务响应延迟过高"
+            description: "服务 {{ $labels.service }} P95 延迟 {{ $value | printf \"%.2f\" }} 秒"
+
+        - alert: ServiceDown
+          expr: up{job="kubernetes-service-endpoints"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "服务不可用"
+            description: "服务 {{ $labels.service }} 在命名空间 {{ $labels.namespace }} 中不可用"
+
+    # =====================
+    # 备份告警
+    # =====================
+    - name: backup-alerts
+      rules:
+        - alert: BackupJobFailed
+          expr: kube_job_status_failed{job_name=~".*backup.*"} > 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "备份任务失败"
+            description: "备份任务 {{ $labels.job_name }} 执行失败"
+
+        - alert: BackupNotRunRecently
+          expr: time() - backup_last_success_timestamp_seconds > 86400 * 2
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "备份超时未执行"
+            description: "{{ $labels.backup_type }} 备份已超过 2 天未成功执行"
+
